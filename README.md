@@ -55,25 +55,25 @@ Settings live in `~/.config/generate-image/config.json`. With an OpenAI key, thi
 }
 ```
 
-### Example: a gateway
+### Example: OpenRouter
 
-Some gateways offer GPT Image, Nano Banana, and Seedream with one key. Use the address and the model IDs from your gateway's documentation:
+[OpenRouter](https://openrouter.ai) offers GPT Image, Nano Banana, and Seedream with one key, which you can create on its [key page](https://openrouter.ai/keys).
 
 ```json
 {
-  "base_url": "https://gateway.example.com/v1",
+  "base_url": "https://openrouter.ai/api/v1",
   "api_key": "YOUR_API_KEY",
-  "input_endpoint": "generations",
+  "input_endpoint": "openrouter",
   "models": {
-    "gpt": "gpt-image-2.6-flare",
-    "sunburst": "gpt-image-2.6-sunburst",
-    "banana": "gemini-nano-banana-3",
-    "seedream": "seedream-5-5"
+    "gpt": "openai/gpt-image-2.6-flare",
+    "sunburst": "openai/gpt-image-2.6-sunburst",
+    "banana": "google/gemini-nano-banana-3",
+    "seedream": "bytedance-seed/seedream-5-5"
   }
 }
 ```
 
-Set `input_endpoint` to `generations` only if the gateway takes reference images as `image_urls`. If it answers with a task ID instead of an image, the client notices this and waits for the task.
+Through OpenRouter, these models have no SVG output and no `--mask`, and Nano Banana makes one image per call.
 
 ### Fields
 
@@ -81,7 +81,7 @@ Set `input_endpoint` to `generations` only if the gateway takes reference images
 | --- | --- |
 | `api_key` | Required |
 | `base_url` | API address including the version. Default: `https://api.openai.com/v1` |
-| `input_endpoint` | Where reference images go: `edits` (default) uploads files to `/images/edits`; `generations` sends `image_urls` to `/images/generations` |
+| `input_endpoint` | Where reference images go: `edits` (default) uploads files to `/images/edits`; `generations` sends `image_urls` to `/images/generations`; `openrouter` uses the request format of OpenRouter |
 | `model` | Default model. Default: `gpt` |
 | `models` | Short names for the model IDs of your provider |
 
@@ -91,7 +91,7 @@ Keep the file private:
 chmod 600 ~/.config/generate-image/config.json
 ```
 
-For details, see [Provider Setup](skills/generate-image/references/providers.md).
+For details, and to set up another gateway, see [Provider Setup](skills/generate-image/references/providers.md).
 
 ## Use
 

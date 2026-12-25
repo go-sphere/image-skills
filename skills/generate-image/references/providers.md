@@ -9,7 +9,7 @@ that copy that API. Settings live in one file:
 | --- | --- |
 | `api_key` | Required |
 | `base_url` | Address including the version. Default: `https://api.openai.com/v1` |
-| `input_endpoint` | Where `--ref` images go. `edits` (default) uploads files to `/images/edits`, as OpenAI does. `generations` sends `image_urls` to `/images/generations` |
+| `input_endpoint` | Where `--ref` images go. `edits` (default) uploads files to `/images/edits`, as OpenAI does. `generations` sends `image_urls` to `/images/generations`. `openrouter` uses the request format of OpenRouter |
 | `model` | Used when `--model` is left out. Default: `gpt` |
 | `models` | Short names for model IDs. `gpt` and `sunburst` exist already and can be replaced |
 
@@ -40,31 +40,44 @@ The client reads nothing from environment variables and never prints the key.
 - GIF and SVG need access on the OpenAI project. If the project cannot choose the SVG
   text model, add `--extra '{"svg":null}'`.
 
-## A Gateway
+## OpenRouter
 
-Some gateways offer GPT Image, Nano Banana, and Seedream with one key.
+One key for GPT Image, Nano Banana, and Seedream. Create it at
+https://openrouter.ai/keys.
 
 ```json
 {
-  "base_url": "https://gateway.example.com/v1",
+  "base_url": "https://openrouter.ai/api/v1",
   "api_key": "YOUR_API_KEY",
-  "input_endpoint": "generations",
+  "input_endpoint": "openrouter",
   "models": {
-    "gpt": "gpt-image-2.6-flare",
-    "sunburst": "gpt-image-2.6-sunburst",
-    "banana": "gemini-nano-banana-3",
-    "seedream": "seedream-5-5"
+    "gpt": "openai/gpt-image-2.6-flare",
+    "sunburst": "openai/gpt-image-2.6-sunburst",
+    "banana": "google/gemini-nano-banana-3",
+    "seedream": "bytedance-seed/seedream-5-5"
   }
 }
 ```
 
+- `gpt`, `sunburst`, and `banana` make no SVG here. Pass a vector model such as
+  `--model recraft/recraft-v4.1-vector` instead. `--mask` is not available.
+- `banana` makes one image per call. Its extras in [models.md](models.md), such as
+  upscaling, web search, and layers, are not available.
+- `seedream` lists resolutions up to 2k.
+- `cost_usd` in the result is the actual charge.
+- Parameters per model: `https://openrouter.ai/api/v1/images/models`. This list needs
+  no key, so `models` works even if the key is wrong.
+
+## Another Gateway
+
 1. Put its address, including `/v1`, into `base_url`, and run `models`.
-2. Replace the model IDs with the ones the gateway uses, and leave out models it does
-   not have. The client recognizes these families by ID, also with a prefix such as
-   `openai/`. Other models get a plain request, and special parameters go into
-   `--extra`. The gateway's documentation lists them for each model.
+2. Under `models`, give the IDs it uses for GPT Image, Nano Banana, or Seedream the
+   names `gpt`, `sunburst`, `banana`, and `seedream`. The client recognizes these
+   families by ID, also with a prefix such as `openai/`. Other models get a plain
+   request, and special parameters go into `--extra`. The gateway's documentation lists
+   them for each model.
 3. Try one `--ref` edit and look at the result. If it fails, or ignores the reference,
-   switch `input_endpoint` to the other value.
+   switch `input_endpoint` between `edits` and `generations`.
 
 The image may come back as `b64_json`, as a URL, or as a task ID. The client polls a
 task by itself at `GET {base_url}/tasks/{id}` until its status is `completed`,

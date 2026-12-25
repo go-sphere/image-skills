@@ -32,6 +32,10 @@ const BUILDERS: [pattern: RegExp, build: (spec: Spec) => JsonObject][] = [
   [/seedream-5[-.]5(?!.*-ext)/, buildSeedream],
 ];
 
+// How reference images are sent. OpenRouter also differs in a few other fields.
+const INPUT_ENDPOINTS = ["edits", "generations", "openrouter"] as const;
+type InputEndpoint = (typeof INPUT_ENDPOINTS)[number];
+
 const FORMATS: Record<string, Format | undefined> = {
   ".png": "png",
   ".jpg": "jpeg",
@@ -97,7 +101,7 @@ interface OptionNames {
 interface Config {
   apiKey: string;
   baseUrl: string;
-  inputEndpoint: "edits" | "generations";
+  inputEndpoint: InputEndpoint;
   model: string;
   models: Record<string, string>;
   pollMs: number;
@@ -299,7 +303,8 @@ Commands:
 Settings are read from ${CONFIG_PATH}:
   api_key                  Required
   base_url                 Including the version. Default: ${DEFAULT_BASE_URL}
-  input_endpoint           Where --ref images go: edits (default) or generations
+  input_endpoint           Where --ref images go: edits (default), generations, or
+                           openrouter
   model                    Default for --model
   models                   Short names for model IDs`);
 }
@@ -398,8 +403,11 @@ async function loadConfig(): Promise<Config> {
   if (new URL(baseUrl).pathname === "/") {
     fail("invalid_config", '"base_url" must include the API version, such as /v1.');
   }
-  if (inputEndpoint !== "edits" && inputEndpoint !== "generations") {
-    return fail("invalid_config", '"input_endpoint" must be "edits" or "generations".');
+  if (!isInputEndpoint(inputEndpoint)) {
+    return fail(
+      "invalid_config",
+      `"input_endpoint" must be one of: ${INPUT_ENDPOINTS.join(", ")}.`,
+    );
   }
   if (!isName(model) || !isPlainObject(models) || !hasOnlyNames(models)) {
     return fail("invalid_config", '"model" and the values in "models" must be model names.');
@@ -415,6 +423,10 @@ async function loadConfig(): Promise<Config> {
     models: { ...MODELS, ...models },
     pollMs: Number(pollMs),
   };
+}
+
+function isInputEndpoint(value: unknown): value is InputEndpoint {
+  return INPUT_ENDPOINTS.some((name) => name === value);
 }
 
 function isName(value: unknown): value is string {
@@ -451,7 +463,9 @@ async function generate(options: Options) {
   const build =
     BUILDERS.find(([pattern]) => pattern.test(spec.model))?.[1] ?? buildGeneric;
   const { endpoint, inputs } = placeReferences(spec, config);
-  const request = { model: spec.model, ...build(spec), ...inputs, ...spec.extra };
+  const built =
+    config.inputEndpoint === "openrouter" ? forOpenRouter(spec, build(spec)) : build(spec);
+  const request = { model: spec.model, ...built, ...inputs, ...spec.extra };
   if (options["--dry-run"]) {
     printJson({ endpoint, request: shortenDataUrls(request) });
     return;
@@ -1071,7 +1085,9 @@ function parseColor(value: string) {
 
 async function models(options: Options) {
   const config = await loadConfig();
-  const { data } = await requestJson(config, "/models");
+  // OpenRouter leaves image models out of /models.
+  const path = config.inputEndpoint === "openrouter" ? "/images/models" : "/models";
+  const { data } = await requestJson(config, path);
   if (!Array.isArray(data)) {
     throw new ClientError("invalid_response", "The model list was unreadable.");
   }
@@ -1469,8 +1485,41 @@ function placeReferences(
     const inputs = { image_urls: refs, ...(mask && { mask_url: mask }) };
     return { endpoint: "/images/generations", inputs };
   }
+  if (inputEndpoint === "openrouter") {
+    if (mask) throw unsupported("OpenRouter has no --mask. Describe the area in the prompt.");
+    const inputs = {
+      input_references: refs.map((url) => ({ type: "image_url", image_url: { url } })),
+    };
+    return { endpoint: "/images/generations", inputs };
+  }
   const inputs = { "image[]": refs, ...(mask && { mask }) };
   return { endpoint: "/images/edits", inputs };
+}
+
+// OpenRouter takes ratios as aspect_ratio, keeps size for pixels and tiers, and has no
+// SVG output for GPT Image and Nano Banana.
+function forOpenRouter(spec: Spec, built: JsonObject): JsonObject {
+  const { size, resolution, ...request } = built;
+  if (request.svg || request.task === "svg") {
+    throw unsupported(
+      "OpenRouter makes no SVG with this model. Use a vector model, such as recraft/recraft-v4.1-vector.",
+    );
+  }
+  if (spec.model.includes("nano-banana")) {
+    if (spec.n > 1) {
+      throw unsupported(
+        "Nano Banana makes one image per request on OpenRouter. Run it again for more.",
+      );
+    }
+    // Not among its parameters there. The client converts the result anyway.
+    delete request.output_format;
+  }
+  const isRatio = typeof size === "string" && size.includes(":");
+  return {
+    ...request,
+    ...(size !== undefined && { [isRatio ? "aspect_ratio" : "size"]: size }),
+    ...(resolution !== undefined && { resolution: String(resolution).toUpperCase() }),
+  };
 }
 
 // Models sometimes ignore the background field when references are present.
@@ -1671,11 +1720,12 @@ async function deliver(result: JsonObject, spec: SaveSpec, taskId?: string) {
     throw error;
   }
   const warnings = files.flatMap((file) => file.warnings);
+  const cost = result.cost ?? (isPlainObject(result.usage) ? result.usage.cost : undefined);
   printJson({
     status: "completed",
     task_id: taskId,
-    cost_usd: result.cost,
-    usage: result.cost === undefined ? result.usage : undefined,
+    cost_usd: cost,
+    usage: cost === undefined ? result.usage : undefined,
     files: files.map(({ warnings: _, ...file }) => file),
     ...(warnings.length > 0 && { warnings }),
   });

@@ -71,7 +71,7 @@ beforeAll(async () => {
         body: isForm ? "" : await request.text(),
         form: isForm ? await request.formData() : undefined,
       });
-      if (pathname.startsWith("/v1/images/")) return submit();
+      if (pathname.startsWith("/v1/images/") && request.method === "POST") return submit();
       if (pathname.startsWith("/v1/tasks/")) return poll();
       if (pathname.startsWith("/assets/")) {
         const asset = assets[pathname.slice("/assets/".length)];
@@ -892,6 +892,72 @@ describe("standard OpenAI API", () => {
     });
     expect(error.code).toBe("model_not_configured");
     expect(requests).toEqual([]);
+  });
+});
+
+describe("OpenRouter", () => {
+  const openrouter = () => ({
+    ...standard(),
+    input_endpoint: "openrouter",
+    models: {
+      gpt: "openai/gpt-image-2.6-flare",
+      banana: "google/gemini-nano-banana-3",
+      seedream: "bytedance-seed/seedream-5-5",
+    },
+  });
+  const dryRun = async (...args: string[]) =>
+    (await runOk(generate("a.png", ...args, "--dry-run"), { config: openrouter() })).request;
+
+  test("sends references as input_references and reports the cost", async () => {
+    submit = async () =>
+      Response.json({
+        data: [{ b64_json: Buffer.from(await png(1024, 1024)).toString("base64") }],
+        usage: { total_tokens: 4175, cost: 0.04 },
+      });
+    const url = "https://example.com/b.png";
+    const output = await runOk(generate(newPath("png"), "--ref", url), {
+      config: openrouter(),
+    });
+    expect(output.cost_usd).toBe(0.04);
+    const [{ path, body }] = submissions();
+    expect(path).toBe("/v1/images/generations");
+    const request = JSON.parse(body);
+    expect(request.input_references).toEqual([{ type: "image_url", image_url: { url } }]);
+    expect(request.image_urls).toBeUndefined();
+  });
+
+  test("sends a ratio as aspect_ratio and pixels as size", async () => {
+    const banana = await dryRun("--model", "banana", "--size", "16:9");
+    expect(banana).toMatchObject({ aspect_ratio: "16:9", resolution: "1K" });
+    expect(banana.size).toBeUndefined();
+    expect(banana.output_format).toBeUndefined();
+    const gpt = await dryRun("--size", "1:1");
+    expect(gpt.size).toBe("1024x1024");
+    expect(gpt.aspect_ratio).toBeUndefined();
+    const other = await dryRun("--model", "x/y", "--size", "3:2", "--resolution", "2k");
+    expect(other).toMatchObject({ aspect_ratio: "3:2", resolution: "2K" });
+  });
+
+  test.each<{ out: string; args: string[] }>([
+    { out: "a.svg", args: [] },
+    { out: "a.svg", args: ["--model", "banana"] },
+    { out: "a.png", args: ["--model", "banana", "--n", "2"] },
+    {
+      out: "a.png",
+      args: [
+        ...["--model", "banana", "--ref", "https://example.com/b.png"],
+        ...["--mask", "https://example.com/m.png"],
+      ],
+    },
+  ])("rejects $out $args, which it does not offer", async ({ out, args }) => {
+    const error = await runError(generate(out, ...args), { config: openrouter() });
+    expect(error.code).toBe("unsupported_option");
+    expect(submissions()).toEqual([]);
+  });
+
+  test("lists models from the image catalog", async () => {
+    await runOk(["models"], { config: openrouter() });
+    expect(requests.map(({ path }) => path)).toEqual(["/v1/images/models"]);
   });
 });
 
