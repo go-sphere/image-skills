@@ -1,0 +1,4 @@
+interface:
+  display_name: "App Screens"
+  short_description: "Splash, onboarding, empty states, and store graphics"
+  default_prompt: "Use $app-screens with $generate-image to create matching illustrations for the onboarding and empty screens of this app."

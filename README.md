@@ -1,6 +1,6 @@
-# Generate Image
+# Image Skills
 
-A skill that lets AI coding assistants which cannot draw, such as Claude, make real images. When a game or a web page is missing art, the assistant picks a model, writes the prompt, generates the image, and saves the finished file into the project.
+Skills that let AI coding assistants which cannot draw, such as Claude, make the art for the apps, websites, and games they build. When a project is missing art, the assistant picks a model, writes the prompt, generates the image, and saves the finished file where the code expects it.
 
 ![Examples: a treasure chest, a pixel art fox mage, a pixel art potion, a vector logo, and a coffee shop hero photo](docs/images/examples.webp)
 
@@ -8,27 +8,42 @@ These images were made with models this skill supports, for about $0.02-0.04 eac
 
 It works with OpenAI and with any gateway that offers an OpenAI-compatible Images API.
 
-## Features
+## Skills
 
-- **Game assets:** characters, items, icons, tiles, backgrounds, interface panels, pixel art, transparent sprites
-- **Web assets:** hero photos, illustrations, social cards, logos, app icons
-- **Matching sets:** draw several icons on one sheet, then cut it into separate files
-- **Editing:** restyle, combine, extend, translate, or change part of an image, and keep a character the same across poses
-- **Formats:** PNG, JPEG, WebP, animated GIF, SVG
-- **Sizes:** any ratio or exact pixels, such as `1200x630` or `64x64`
+`generate-image` makes the pictures. The others are recipes for one kind of asset each: prompts, sizes, formats, and how to put the files into the project. Install only the ones you need.
 
-It does not make video. For charts, diagrams, and simple icons, the assistant writes code instead.
+| Skill | For |
+| --- | --- |
+| **`generate-image`** (required) | Generating and editing images; cutting, joining, tiling, and converting them offline |
+| **Games** | |
+| `game-sprites` | Characters, pixel art, animations as sprite sheets, effects |
+| `game-scenes` | Backgrounds, parallax layers, seamless textures, terrain, platforms |
+| `game-ui` | Item icons, stretchable panels, buttons, title lettering |
+| **Apps** | |
+| `app-icons` | App icon for iOS, Android, Expo, Flutter, and PWA, with dark and themed versions |
+| `app-screens` | Splash, onboarding, empty states, badges, store graphics |
+| **Web** | |
+| `web-assets` | Hero photos, illustrations, textures, social cards, logos, favicons |
+
+The output is PNG, JPEG, WebP, animated GIF, or SVG, in any ratio or exact size, such as `1200x630` or `64x64`. There is no video. For charts, diagrams, and simple icons, the assistant writes code instead.
 
 ## Install
 
 You need [Bun](https://bun.com) 1.3.14 or newer. The installer also needs Node.js 22.20 or newer.
 
 ```bash
+# Everything
 npx --yes skills@1.5.21 add https://github.com/go-sphere/image-skills \
-  -g --agent claude-code --skill generate-image -y
+  -g --agent claude-code --skill '*' -y
+
+# Only what a game needs
+npx --yes skills@1.5.21 add https://github.com/go-sphere/image-skills \
+  -g --agent claude-code --skill generate-image game-sprites game-scenes game-ui -y
 ```
 
-For another assistant, replace `claude-code` with `codex` or `cursor`. To install from a local copy of this repository, use its path instead of the URL.
+For another assistant, replace `claude-code` with `codex` or `cursor`. To install from a local copy of this repository, use its path instead of the URL. Add `--list` to see the skills without installing them.
+
+If you had `generate-image` before the recipes became separate skills, run one of these commands again. `skills update` does not add new skills.
 
 ## Configure
 
@@ -83,9 +98,12 @@ To set up another gateway, see [Provider Setup](skills/generate-image/references
 Describe what you need. You do not have to mention the skill or a model:
 
 - This little game is all colored boxes. Replace the player, the coins, and the background with pixel art.
+- Give the fox a run cycle and a jump.
+- My background jumps when it scrolls. Make it loop.
+- Design an icon for this app and install it for iOS and Android.
+- The onboarding screens still have gray boxes. Draw three matching illustrations.
 - Add a hero photo and a 1200x630 social card to this landing page. Leave room for the headline on the left.
 - Draw blue, green, and purple potions in the style of `potion_red.png`, with transparent backgrounds.
-- Paint a harbor in watercolor with Seedream.
 
 ## Models
 
@@ -109,10 +127,11 @@ Other image models work by ID.
 The assistant reads these by itself, and they are just as useful for writing prompts by hand:
 
 - [Prompting](skills/generate-image/references/prompting.md): planning a set, prompt structure, shapes, fixing weak results
-- [Game assets](skills/generate-image/references/game-assets.md): sprites, item sheets, pixel art, animation, tiles, panels
-- [Web assets](skills/generate-image/references/web-assets.md): hero photos, illustrations, social cards, icons, logos
 - [Editing](skills/generate-image/references/editing.md): combining, extending, translating, vectorizing
 - [Models](skills/generate-image/references/models.md): limits and special features of each model
+- Games: [sprites](skills/games/game-sprites/SKILL.md), [scenes](skills/games/game-scenes/SKILL.md), [interface](skills/games/game-ui/SKILL.md)
+- Apps: [icons](skills/apps/app-icons/SKILL.md), [screens](skills/apps/app-screens/SKILL.md)
+- Web: [web assets](skills/web/web-assets/SKILL.md)
 
 ## Command Line
 
@@ -124,7 +143,7 @@ bun --config=$SCRIPTS/bunfig.toml --tsconfig-override=$SCRIPTS/tsconfig.runtime.
   --transparent --size 128x128 --out coin.png
 ```
 
-`--help` lists every command and option. Always pass both flags: they make Bun ignore the `bunfig.toml`, `.env`, and `tsconfig.json` of the current directory, so an untrusted project cannot run code or get at your key.
+`slice`, `sheet`, `tile`, `icons`, and `convert` work offline on finished files, without a key. `--help` lists every command and option. Always pass both flags: they make Bun ignore the `bunfig.toml`, `.env`, and `tsconfig.json` of the current directory, so an untrusted project cannot run code or get at your key.
 
 ## Cost and Privacy
 
@@ -141,7 +160,9 @@ bun run typecheck
 bun test tests
 ```
 
-The script is TypeScript that Bun runs directly, with no build step and no runtime dependencies. `bun install` is only needed for the type check. The tests use a local mock server, so they need no key and cost nothing. `evals/` has tasks for checking how well assistants use the skill.
+The script is TypeScript that Bun runs directly, with no build step and no runtime dependencies. `bun install` is only needed for the type check. The tests use a local mock server, so they need no key and cost nothing. `evals/` has tasks for checking how well assistants use the skills.
+
+Every skill is a folder below `skills/`. The folders `games`, `apps`, and `web` only sort this repository: installed skills sit side by side, so names must be unique and a skill cannot link to files of another one. Recipes hold no scripts; tools that they need go into `generate-image`.
 
 ## License
 

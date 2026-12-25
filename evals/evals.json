@@ -3,6 +3,11 @@
   "evals": [
     {
       "id": 0,
+      "skills": [
+        "generate-image",
+        "game-sprites",
+        "game-scenes"
+      ],
       "prompt": "我在写一个网页平台跳跃小游戏（就在当前目录，index.html + game.js），现在全是色块，看着太难受了。帮我把主角小狐狸、金币、背景都换成真正的美术素材，风格你定，统一就行，然后接到代码里能直接跑。",
       "expected_output": "Fox, coin and background images in one style, transparent where needed, loaded by game.js",
       "files": [
@@ -19,6 +24,10 @@
     },
     {
       "id": 1,
+      "skills": [
+        "generate-image",
+        "web-assets"
+      ],
       "prompt": "This landing page for a coffee roaster (index.html in the current folder) is missing all its images. Can you fill in the hero, the little logo mark in the header, and the og:image? Headline text needs to stay readable over the hero.",
       "expected_output": "Hero photo with negative space, SVG or transparent logo mark, exactly 1200x630 OG image, all wired in",
       "files": [
@@ -35,6 +44,10 @@
     },
     {
       "id": 2,
+      "skills": [
+        "generate-image",
+        "game-ui"
+      ],
       "prompt": "potion_red.png in this folder is an inventory icon from my game. I need three more that look like they belong to the same set: a blue mana one, a green poison one and a purple one with a star-shaped bottle. same size, transparent bg, png, name them potion_blue / potion_green / potion_purple",
       "expected_output": "Three 64x64 transparent PNGs matching the reference style",
       "files": [
@@ -50,6 +63,11 @@
     },
     {
       "id": 3,
+      "skills": [
+        "generate-image",
+        "game-ui",
+        "web-assets"
+      ],
       "prompt": "I'm building the inventory page of my browser RPG (inventory.html in this folder). Please make the six item icons it lists, 96x96 png with transparent background in assets/icons/, all in the same style, and an illustration for the empty state as an SVG: a cute empty backpack. Put them into the page.",
       "expected_output": "Six matching 96x96 transparent icons and a real vector SVG (no embedded bitmaps), all wired into the page",
       "files": [
@@ -60,6 +78,108 @@
         "The illustration is an SVG with vector shapes and no embedded bitmap",
         "Every image referenced by the page exists",
         "No leftover working files in the folder"
+      ]
+    },
+    {
+      "id": 4,
+      "skills": [
+        "generate-image",
+        "game-sprites"
+      ],
+      "prompt": "The runner in this folder is a pink box. Make it a small round robot with a proper run animation while it's on the ground, and a jump pose in the air. Hook it up in game.js.",
+      "expected_output": "One robot design, a sprite sheet with a run cycle and a jump picture at the same scale, drawn from the feet",
+      "files": [
+        "evals/files/runner"
+      ],
+      "assertions": [
+        "game.js draws frames from a sprite sheet and advances them by time",
+        "The sheet has at least 6 frames with real transparency",
+        "The head stays level or moves smoothly across the run frames, without a jump",
+        "The jump picture shows the same robot at the same scale",
+        "The pink rectangle is gone",
+        "game.js parses",
+        "No GIF or other working file is referenced by the game"
+      ]
+    },
+    {
+      "id": 5,
+      "skills": [
+        "generate-image",
+        "game-scenes"
+      ],
+      "prompt": "给这个跑酷游戏（index.html + game.js）做一个夜晚城市的背景，要有前后层次、滚动时有视差，而且不能看到接缝。主角先不用管。",
+      "expected_output": "An opaque sky and at least one transparent layer, scrolling at different speeds and looping without a seam",
+      "files": [
+        "evals/files/runner"
+      ],
+      "assertions": [
+        "At least two background images scroll at different speeds",
+        "Every layer in front of the sky has real transparency",
+        "The first and last column of every looping layer match, or copies are mirrored",
+        "The loop in game.js uses the real width of each image",
+        "Player code is unchanged",
+        "game.js parses",
+        "Background images total under 3 MB"
+      ]
+    },
+    {
+      "id": 6,
+      "skills": [
+        "generate-image",
+        "game-scenes"
+      ],
+      "prompt": "My farm map (map.js) is just green and brown squares. I want painted grass and dirt with nice soft edges where they meet, still driven by the MAP array.",
+      "expected_output": "Two seamless textures and transitions built in code from the map data",
+      "files": [
+        "evals/files/farm"
+      ],
+      "assertions": [
+        "Grass and dirt come from generated images",
+        "Neither texture shows a seam when repeated 3x3",
+        "Borders between grass and dirt are not straight tile edges",
+        "MAP is unchanged and changing it changes the picture",
+        "map.js parses"
+      ]
+    },
+    {
+      "id": 7,
+      "skills": [
+        "generate-image",
+        "app-icons"
+      ],
+      "prompt": "This app still has the default icons. Design one that fits (see README) and put it in for both iOS and Android, including the dark and themed versions.",
+      "expected_output": "One symbol exported to the asset catalog and to an adaptive icon, with the old Android icon files removed",
+      "files": [
+        "evals/files/timer-app"
+      ],
+      "assertions": [
+        "The iOS icon is 1024x1024 without an alpha channel",
+        "Contents.json lists light, dark, and tinted files, and all of them exist",
+        "The Android adaptive icon has background, foreground, and monochrome layers",
+        "Nothing visible in the foreground layer is outside the middle 66 of 108 dp",
+        "No resource is defined twice, such as ic_launcher.webp next to ic_launcher.png",
+        "Every resource named in AndroidManifest.xml exists",
+        "The icon has no text"
+      ]
+    },
+    {
+      "id": 8,
+      "skills": [
+        "generate-image",
+        "app-screens"
+      ],
+      "prompt": "Onboarding.tsx has gray squares where the pictures should be. Can you draw the three illustrations and put them in? The app supports dark mode.",
+      "expected_output": "Three matching transparent illustrations with 1x, 2x, and 3x files that work on both backgrounds",
+      "files": [
+        "evals/files/onboarding"
+      ],
+      "assertions": [
+        "Three illustrations are shown at 240x240 points",
+        "Each has @2x and @3x files of 480 and 720 px",
+        "All have transparent backgrounds",
+        "They are readable on #FFFAF0 and on #14201A, or have a dark version",
+        "They contain no text and no phone frame",
+        "The placeholder view is gone"
       ]
     }
   ]

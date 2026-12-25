@@ -1,6 +1,6 @@
 ---
 name: generate-image
-description: Generate or edit image assets and save them as local files, using state-of-the-art image models (GPT Image 2.6, Nano Banana 3, Seedream 5.5). Gives models that cannot draw, such as Claude, a way to make real pictures. Use whenever a task needs an image that does not exist yet - game sprites, characters, item icons, tiles, textures, backgrounds, website hero photos, illustrations, OG/social cards, logos, avatars, app icons, product shots, animated GIFs, SVG artwork, transparent PNG cutouts - and also to edit, restyle, extend, or make variations of an existing image. Use it when building a game, website, app, or slide deck that is missing art and would otherwise ship with placeholders, even if the user never says "generate an image". 生成图片、画图、做素材、游戏素材、网页配图、透明背景、修图时使用。Not for charts, diagrams, screenshots, or video.
+description: Generate or edit images and save them as local files, for developers who build apps, websites, and games, using state-of-the-art image models (GPT Image 2.6, Nano Banana 3, Seedream 5.5). Gives models that cannot draw, such as Claude, a way to make real pictures, and has offline tools that cut sheets, join animation frames, check tile seams, and export app icons. Use whenever a project needs an image that does not exist yet - sprites, backgrounds, icons, illustrations, photos, logos - and would otherwise ship with placeholders, even if the user never says "generate an image", and also to edit, restyle, extend, or cut out an existing image. Recipe skills such as game-sprites, app-icons, or web-assets build on this one; read the matching one too. 生成图片、改图、修图、做开发素材、透明背景时使用。Not for charts, diagrams, screenshots, or video.
 ---
 
 # Generate Image
@@ -37,9 +37,8 @@ timeout of 10 minutes, and run independent images in parallel.
    expects, and where assets live.
 3. **Pick a model** from the table below. If the user names one, use it.
 4. **Write the prompt.** Read [references/prompting.md](references/prompting.md) for
-   planning a set and structuring a prompt, then the recipes for the job:
-   [game assets](references/game-assets.md), [web assets](references/web-assets.md), or
-   [editing](references/editing.md).
+   planning a set and structuring a prompt, [references/editing.md](references/editing.md)
+   to change an existing image, and the [recipe skill](#recipe-skills) for the job.
 5. **Generate, then look at the file** with your image viewer, or a browser screenshot
    for SVG. Check the subject, spelling, edges, and any `warnings` in the output. Models
    do get things wrong, and the user should not be the one to find out. A transparent
@@ -47,6 +46,23 @@ timeout of 10 minutes, and run independent images in parallel.
    show the hidden color of clear pixels, so put it on a solid color before retrying.
 6. **Wire it in** at its real size with alt text, and tell the user the file
    paths, the model, and the total cost.
+
+## Recipe Skills
+
+These skills know what a kind of asset needs: prompts that work, sizes, formats, and how to
+put the files into the project. They are installed separately, so check your list of skills.
+
+| Task | Skill |
+| --- | --- |
+| Characters, pixel art, animation, effects | `game-sprites` |
+| Game backgrounds, parallax, tiles, platforms | `game-scenes` |
+| Item icons, panels, buttons for games | `game-ui` |
+| App icon for iOS, Android, Expo, or the web | `app-icons` |
+| Splash, onboarding, empty states, store graphics | `app-screens` |
+| Hero photos, social cards, logos, favicons | `web-assets` |
+
+If the one you need is missing, go on with this skill, and tell the user once that it can be
+added with `npx --yes skills@1.5.21 add https://github.com/go-sphere/image-skills -g --skill NAME`.
 
 ## Choose a Model
 
@@ -112,8 +128,21 @@ also be the `--ref` for a larger picture in the same style:
   --size 128x128 --out assets/icons
 ```
 
-This centers every item and keeps their relative scale. See the item set recipe in
-[references/game-assets.md](references/game-assets.md#item-sets).
+This centers every item and keeps their relative scale. For a clean cut, ask for "an exact
+2x2 grid with equal cells and wide empty gaps, one object centered in each cell", name the
+position of each object, and look at the sheet first.
+
+## Offline Tools
+
+These work on finished files. They need no key and cost nothing. `--help` lists all options.
+
+| Command | Does |
+| --- | --- |
+| `slice --in kit.png --grid 2x2 --out DIR` | Cuts a sheet of separate objects into files |
+| `sheet --in walk.gif --anchor feet --out walk.png` | Joins the frames of a GIF, or several `--frame` files, into a sprite sheet with a JSON atlas. `--anchor` stops sliding: `feet`, `center`, or `keep` for runs and jumps |
+| `tile --in grass.png --preview grass-3x3.png` | Measures the seams of a repeating image. `--blend 12 --out PATH` hides them; `--axis x` is for scrolling backgrounds |
+| `icons --foreground symbol.png --background "#3B2F8C" --out DIR` | Exports app icons for `--platforms ios,android,web,expo`; `--in` takes a finished square picture |
+| `convert --in PATH --size WxH --out PATH` | Another size or format |
 
 ## Spending
 

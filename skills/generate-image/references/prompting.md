@@ -1,12 +1,8 @@
 # Prompting Guide
 
-General advice for every image. Recipes by topic:
-
-- [game-assets.md](game-assets.md): sprites, item sets, pixel art, characters, animation,
-  tiles, backgrounds, interface panels
-- [web-assets.md](web-assets.md): hero photos, illustrations, social cards, icons, logos
-- [editing.md](editing.md): changing, combining, extending, translating, and vectorizing
-  existing images
+General advice for every image. See [editing.md](editing.md) for changing, combining,
+extending, translating, and vectorizing existing images. Recipes for games, apps, and
+websites are in separate skills, listed in [SKILL.md](../SKILL.md#recipe-skills).
 
 ## Plan the Set First
 

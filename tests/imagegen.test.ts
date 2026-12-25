@@ -29,6 +29,17 @@ const GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
   "base64",
 );
+// Three 8x8 frames, 50 ms each, that are cleared in between. A red 2x3 block stands on
+// row 6, then on row 4 and one pixel to the left, then on row 5.
+const HOP = Buffer.from(
+  "R0lGODlhCAAIAPAAAAAAAP8AACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJBQAAACwAAAAACAAIAAACCoSPqbsR6uBjpgAAIfkECQUAAAAsAAAAAAgACAAAAgqEj3kRyt6UnKoAACH5BAkFAAAALAAAAAAIAAgAAAIKhI+pGsGe2pqoAAA7",
+  "base64",
+);
+// 16x4, black on the left to white on the right.
+const RAMP = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAIAAAAI1ii7AAAAFUlEQVQI12NkYGAQJAUwMZAIaK8BAP/lAwV4nO2bAAAAAElFTkSuQmCC",
+  "base64",
+);
 
 interface Received {
   path: string;
@@ -419,6 +430,222 @@ describe("slice", () => {
   });
 });
 
+describe("sheet", () => {
+  // The top left visible pixel of every frame in a sheet with one row.
+  const corners = async (path: string, size: number) => {
+    const { width, rgba } = await decode(path);
+    const found: Record<number, number[]> = {};
+    for (let i = 0; i < rgba.length / 4; i += 1) {
+      const [x, y] = [i % width, Math.floor(i / width)];
+      if (rgba[i * 4 + 3] > 0) found[Math.floor(x / size)] ??= [x % size, y];
+    }
+    return Object.values(found);
+  };
+  beforeEach(async () => {
+    await Bun.write(join(directory, "hop.gif"), HOP);
+    await Bun.write(join(directory, "sprite.png"), SPRITE);
+    await Bun.write(join(directory, "sheet.png"), SHEET);
+  });
+
+  test("joins the frames of a GIF and writes an atlas", async () => {
+    const args = ["sheet", "--in", "hop.gif", "--out"];
+    const result = await runOk([...args, "sheets/hop.png"], { config: null });
+    expect(result).toMatchObject({
+      frames: 3,
+      columns: 3,
+      frame_ms: [50, 50, 50],
+      drift: { x: 1, y: 2 },
+      warnings: [expect.stringContaining("--anchor feet")],
+    });
+    expect(await corners("sheets/hop.png", 8)).toEqual([[3, 4], [2, 2], [3, 3]]);
+    const atlas = await Bun.file(join(directory, "sheets/hop.json")).json();
+    expect(atlas.animations).toEqual({ hop: ["hop-0", "hop-1", "hop-2"] });
+    expect(atlas.frames["hop-2"]).toMatchObject({
+      frame: { x: 16, y: 0, w: 8, h: 8 },
+      duration: 50,
+    });
+    expect(atlas.meta).toMatchObject({ image: "hop.png", size: { w: 24, h: 8 } });
+    expect((await runError([...args, "sheets/hop.png"])).code).toBe("output_exists");
+    expect(requests).toEqual([]);
+  });
+
+  test("lines up the feet or the center", async () => {
+    for (const anchor of ["feet", "center"]) {
+      const out = newPath("png");
+      const args = ["sheet", "--in", "hop.gif", "--anchor", anchor, "--out", out];
+      expect((await runOk(args)).warnings).toBeUndefined();
+      expect(await corners(out, 8)).toEqual([[3, 4], [3, 4], [3, 4]]);
+    }
+  });
+
+  test("accepts separate frames and drawn sheets", async () => {
+    const frames = ["--frame", "sprite.png", "--frame", "sprite.png"];
+    const size = ["--size", "8x8", "--pixel-art", "--columns", "1", "--frame-ms", "80"];
+    const { files, frame_ms } = await runOk([
+      "sheet", ...frames, ...size, "--out", newPath("webp"),
+    ]);
+    expect(files[0]).toMatchObject({ width: 8, height: 16 });
+    expect(frame_ms).toEqual([80, 80]);
+    const drawn = ["sheet", "--in", "sheet.png", "--grid", "2x1", "--out", newPath("png")];
+    expect((await runOk(drawn)).frame_size).toEqual({ width: 4, height: 4 });
+  });
+
+  test("keeps the color of soft edges when it scales", async () => {
+    const out = newPath("png");
+    const frames = ["--frame", "sprite.png", "--frame", "sprite.png"];
+    await runOk(["sheet", ...frames, "--size", "16x16", "--out", out]);
+    const { rgba } = await decode(out);
+    const color = (await decode("sprite.png")).rgba.slice(9 * 4, 9 * 4 + 3);
+    let checked = 0;
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (rgba[i + 3] < 100) continue;
+      checked += 1;
+      color.forEach((value, c) => {
+        expect(Math.abs(rgba[i + c] - value)).toBeLessThan(6);
+      });
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  test.each([
+    [["--in", "sheet.png"], "invalid_input"], // Not a GIF, and no --grid.
+    [["--frame", "sprite.png"], "invalid_input"],
+    [["--frame", "sprite.png", "--frame", "sheet.png"], "invalid_input"],
+    [["--in", "sheet.png", "--frame", "sprite.png"], "missing_option"],
+    [["--in", "sheet.png", "--grid", "2x1", "--anchor", "top"], "invalid_anchor"],
+    [["--in", "sheet.png", "--grid", "2x1", "--size", "8x4"], "invalid_size"],
+  ])("rejects %j", async (rest, code) => {
+    expect((await runError(["sheet", ...rest, "--out", "bad.png"])).code).toBe(code);
+  });
+});
+
+describe("tile", () => {
+  beforeEach(async () => {
+    await Bun.write(join(directory, "ramp.png"), RAMP);
+  });
+
+  test("measures seams, blends them away, and previews the result", async () => {
+    const args = ["tile", "--in", "ramp.png", "--axis", "x"];
+    const before = await runOk([...args, "--preview", "tiles/before.png"], {
+      config: null,
+    });
+    expect(before.files).toMatchObject([{ width: 48, height: 4 }]);
+    expect(before.seam.x).toBeGreaterThan(10);
+    expect(before.warnings).toHaveLength(1);
+
+    const after = await runOk([...args, "--blend", "45", "--out", "tiles/after.png"]);
+    expect(after.files).toMatchObject([{ width: 9, height: 4 }]);
+    expect(after.seam.x).toBeLessThanOrEqual(2);
+    expect(after.warnings).toBeUndefined();
+  });
+
+  test("joins the edges without fading objects", async () => {
+    await Bun.write(join(directory, "hop.gif"), HOP);
+    const [layer, out] = [newPath("png"), newPath("png")];
+    await runOk(["sheet", "--in", "hop.gif", "--size", "64x64", "--pixel-art", "--out", layer]);
+    await runOk(["tile", "--in", layer, "--axis", "x", "--blend", "30", "--out", out]);
+    expect(await alphaValues(out)).toEqual([0, 255]);
+  });
+
+  test("checks both directions by default", async () => {
+    const { seam, files } = await runOk([
+      "tile", "--in", "ramp.png", "--preview", newPath("png"),
+    ]);
+    expect(seam.y).toBe(0);
+    expect(files).toMatchObject([{ width: 48, height: 12 }]);
+  });
+
+  test.each([
+    [[], "missing_option"],
+    [["--blend", "10"], "missing_option"],
+    [["--out", "bad.png"], "missing_option"],
+    [["--preview", "bad.gif"], "unsupported_option"],
+    [["--preview", "bad.png", "--axis", "z"], "invalid_axis"],
+  ])("rejects %j", async (rest, code) => {
+    expect((await runError(["tile", "--in", "ramp.png", ...rest])).code).toBe(code);
+  });
+});
+
+describe("icons", () => {
+  const colorType = async (path: string) =>
+    (await Bun.file(join(directory, path)).bytes())[25];
+  const readText = (path: string) => Bun.file(join(directory, path)).text();
+  beforeEach(async () => {
+    await Bun.write(join(directory, "symbol.png"), SPRITE);
+    await Bun.write(join(directory, "square.png"), await png(1024, 1024));
+    await Bun.write(join(directory, "wide.png"), await png(160, 90));
+  });
+
+  test("builds every platform from a symbol and a background color", async () => {
+    const { files, warnings } = await runOk(
+      [
+        "icons", "--foreground", "symbol.png", "--background", "#1a2b3c",
+        "--monochrome", "symbol.png", "--platforms", "ios,android,web,expo",
+        "--out", "icons",
+      ],
+      { config: null },
+    );
+    expect(warnings).toBeUndefined();
+    for (const name of files) {
+      expect(await Bun.file(join(directory, "icons", name)).exists()).toBe(true);
+    }
+
+    // App stores reject an alpha channel in the main icon.
+    const ios = "icons/ios/AppIcon.appiconset";
+    expect(await colorType(`${ios}/icon.png`)).toBe(2);
+    expect(await colorType(`${ios}/icon-dark.png`)).toBe(6);
+    expect(JSON.parse(await readText(`${ios}/Contents.json`)).images).toMatchObject([
+      { filename: "icon.png", size: "1024x1024" },
+      { filename: "icon-dark.png", appearances: [{ value: "dark" }] },
+      { filename: "icon-tinted.png", appearances: [{ value: "tinted" }] },
+    ]);
+
+    const res = "icons/android/res";
+    const xml = await readText(`${res}/mipmap-anydpi-v26/ic_launcher.xml`);
+    expect(xml).toContain('"@color/ic_launcher_background"');
+    expect(xml).toContain("<monochrome");
+    expect(await readText(`${res}/values/ic_launcher_background.xml`)).toContain("#1A2B3C");
+
+    // Nothing visible may leave the circle that every launcher keeps.
+    const layer = await decode(`${res}/mipmap-xhdpi/ic_launcher_foreground.png`);
+    expect(layer.width).toBe(216);
+    let farthest = 0;
+    for (let i = 0; i < 216 * 216; i += 1) {
+      if (layer.rgba[i * 4 + 3] === 0) continue;
+      const [x, y] = [(i % 216) - 107.5, Math.floor(i / 216) - 107.5];
+      farthest = Math.max(farthest, Math.hypot(x, y));
+    }
+    expect(farthest).toBeGreaterThan(50);
+    expect(farthest).toBeLessThan(66);
+
+    const ico = Buffer.from(
+      await Bun.file(join(directory, "icons/web/favicon.ico")).bytes(),
+    );
+    expect(ico.readUInt16LE(4)).toBe(3);
+    expect(ico.subarray(ico.readUInt32LE(18)).toString("latin1", 1, 4)).toBe("PNG");
+  });
+
+  test("exports a finished picture and says what is missing", async () => {
+    const args = ["icons", "--in", "square.png", "--out", "finished"];
+    const { files, warnings } = await runOk(args);
+    expect(files).not.toContain("android/res/mipmap-anydpi-v26/ic_launcher.xml");
+    expect(warnings).toEqual([expect.stringContaining("adaptive icon")]);
+    expect((await runError(args)).code).toBe("output_exists");
+  });
+
+  test.each([
+    [["--foreground", "symbol.png"], "missing_option"],
+    [["--background", "#ffffff"], "missing_option"],
+    [["--in", "symbol.png"], "invalid_input"], // Transparent.
+    [["--in", "wide.png"], "invalid_input"], // Not square.
+    [["--foreground", "square.png", "--background", "#ffffff"], "invalid_input"],
+    [["--in", "square.png", "--platforms", "tv"], "invalid_platforms"],
+  ])("rejects %j", async (rest, code) => {
+    expect((await runError(["icons", ...rest, "--out", "bad"])).code).toBe(code);
+    expect(await Bun.file(join(directory, "bad/preview.png")).exists()).toBe(false);
+  });
+});
+
 test("saves an animated GIF unchanged", async () => {
   assets["a.gif"] = GIF;
   poll = () => completed(["a.gif"]);
@@ -698,6 +925,24 @@ test("convert resizes a local image without a config file", async () => {
   expect((await runError([...args, "photo.gif"])).code).toBe("unsupported_option");
   expect((await runError([...args, "b.png", "--size", "16:9"])).code).toBe("invalid_size");
   expect(requests).toEqual([]);
+});
+
+test("convert and slice keep the color of soft edges", async () => {
+  await Bun.write(join(directory, "sprite.png"), SPRITE);
+  const color = (await decode("sprite.png")).rgba.slice(9 * 4, 9 * 4 + 3);
+  await runOk(["convert", "--in", "sprite.png", "--size", "16x16", "--out", "soft/1.png"]);
+  await runOk([
+    "slice", "--in", "sprite.png", "--grid", "1x1", "--size", "16x16",
+    "--names", "2", "--out", "soft",
+  ]);
+  for (const path of ["soft/1.png", "soft/2.png"]) {
+    const { rgba } = await decode(path);
+    const visible = rgba.filter((_, i) => rgba[i - (i % 4) + 3] >= 100);
+    expect(visible.length).toBeGreaterThan(0);
+    visible.forEach((value, i) => {
+      if (i % 4 < 3) expect(Math.abs(value - color[i % 4])).toBeLessThan(6);
+    });
+  }
 });
 
 describe("config file", () => {

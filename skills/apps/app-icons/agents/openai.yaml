@@ -1,0 +1,4 @@
+interface:
+  display_name: "App Icons"
+  short_description: "Design an app icon and export it for every platform"
+  default_prompt: "Use $app-icons with $generate-image to design an icon for this app and install it for every platform the project supports."

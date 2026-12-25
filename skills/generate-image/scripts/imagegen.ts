@@ -3,6 +3,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
+import { decodeGif } from "./gif";
 
 const MINIMUM_BUN_VERSION = "1.3.14"; // First release with Bun.Image.
 const CONFIG_PATH = join(homedir(), ".config/generate-image/config.json");
@@ -54,6 +55,17 @@ const MAX_PIXELS = 8_294_400; // GPT Image 2.6 and Seedream 5.5.
 const SMALL_REFERENCE = 512; // Pixel art below this is enlarged before upload.
 const HAZE_ALPHA = 16; // Pixels fainter than this count as empty.
 const MAX_STRETCH = 0.03; // Largest aspect-ratio change hidden by a resize.
+const MAX_TEXTURE = 4096; // Larger sprite sheets fail on some phones.
+const MAX_SEAM = 2; // Seams this many times stronger than the texture are visible.
+const MAX_PREVIEW = 1536;
+
+const PLATFORMS = ["ios", "android", "web", "expo"];
+const DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+// How far a symbol reaches from the center, as a share of the canvas.
+const ICON_REACH = 0.38; // Inside the 80% circle that web and round masks keep.
+const ADAPTIVE_REACH = 30 / 108; // Android never cuts the inner 33 of 108 dp.
+const SPLASH_REACH = 0.32; // Android cuts a splash icon to a circle, two thirds wide.
+const ICON_CORNER = 0.22;
 
 type Format = "png" | "jpeg" | "webp" | "gif" | "svg";
 type Tier = keyof typeof TIER_AREA;
@@ -63,16 +75,22 @@ type ValueOption =
   | "--prompt" | "--prompt-file" | "--out" | "--model" | "--size"
   | "--resolution" | "--quality" | "--mask" | "--n" | "--frames" | "--frame-ms"
   | "--extra" | "--timeout" | "--task-id" | "--in" | "--grid" | "--names"
-  | "--query";
+  | "--query" | "--columns" | "--anchor" | "--axis" | "--blend" | "--preview"
+  | "--foreground" | "--background" | "--monochrome" | "--platforms";
+type RepeatedOption = "--ref" | "--frame";
 type FlagOption = "--transparent" | "--pixel-art" | "--force" | "--dry-run";
 type Options = Partial<
-  Record<ValueOption, string> & Record<FlagOption, boolean> & { "--ref": string[] }
+  Record<ValueOption, string> &
+    Record<FlagOption, boolean> &
+    Record<RepeatedOption, string[]>
 >;
-type Command = "generate" | "resume" | "slice" | "convert" | "models";
+type Command =
+  | "generate" | "resume" | "slice" | "sheet" | "tile" | "icons" | "convert"
+  | "models";
 
 interface OptionNames {
   values: ValueOption[];
-  repeated?: "--ref"[];
+  repeated?: RepeatedOption[];
   flags?: FlagOption[];
 }
 
@@ -178,6 +196,21 @@ const OPTIONS: Record<Command, OptionNames> = {
     values: ["--in", "--grid", "--out", "--names", "--size"],
     flags: ["--pixel-art", "--force"],
   },
+  sheet: {
+    values: ["--in", "--grid", "--out", "--size", "--columns", "--anchor", "--frame-ms"],
+    repeated: ["--frame"],
+    flags: ["--pixel-art", "--force"],
+  },
+  tile: {
+    values: ["--in", "--axis", "--blend", "--out", "--preview"],
+    flags: ["--force"],
+  },
+  icons: {
+    values: [
+      "--in", "--foreground", "--background", "--monochrome", "--platforms", "--out",
+    ],
+    flags: ["--force"],
+  },
   convert: {
     values: ["--in", "--out", "--size"],
     flags: ["--transparent", "--pixel-art", "--force"],
@@ -208,7 +241,7 @@ async function main() {
   }
   const options = parseOptions(args, OPTIONS[command]);
   assertRuntime();
-  await { generate, resume, slice, convert, models }[command](options);
+  await { generate, resume, slice, sheet, tile, icons, convert, models }[command](options);
 }
 
 function printHelp() {
@@ -244,6 +277,20 @@ Commands:
   slice --in PATH --grid COLSxROWS --out DIR [--names a,b,...] [--size WxH]
         [--pixel-art] [--force]
                            Cut a sheet into centered PNG files; works offline
+  sheet --in GIF | --in SHEET --grid COLSxROWS | --frame PATH --frame PATH ...
+        --out PATH [--size WxH] [--columns N] [--anchor keep|feet|center]
+        [--frame-ms N] [--pixel-art] [--force]
+                           Join animation frames into a sprite sheet, with a JSON
+                           atlas next to it; works offline
+  tile --in PATH [--axis both|x|y] [--blend PERCENT] [--out PATH]
+        [--preview PATH] [--force]
+                           Measure the seams of a repeating image, hide them by
+                           blending the edges, and preview it repeated; works offline
+  icons --out DIR [--in PATH] [--foreground PATH --background HEX|PATH]
+        [--monochrome PATH] [--platforms ios,android,web,expo] [--force]
+                           Export app icon files from one square picture, or from a
+                           transparent symbol and a background; works offline.
+                           Default platforms: ios,android,web
   convert --in PATH --out PATH [--size WxH] [--transparent] [--pixel-art]
         [--force]
                            Save an image in another size or format; works offline
@@ -473,11 +520,7 @@ async function convert(options: Options) {
 async function slice(options: Options) {
   const source = required(options, "--in");
   const directory = required(options, "--out");
-  const grid = /^([1-9]\d?)x([1-9]\d?)$/i.exec(required(options, "--grid"));
-  if (!grid) {
-    throw new ClientError("invalid_grid", "--grid must look like 3x2.");
-  }
-  const [columns, rows] = [Number(grid[1]), Number(grid[2])];
+  const { columns, rows } = parseGrid(required(options, "--grid"));
   const count = columns * rows;
   const names =
     options["--names"]?.split(",").map((name) => name.trim()) ??
@@ -492,13 +535,7 @@ async function slice(options: Options) {
       `--names needs ${count} different names made of letters, digits, - and _.`,
     );
   }
-  let sheet: Pixels | undefined;
-  try {
-    sheet = await readPixels(new Bun.Image(await Bun.file(source).bytes()));
-  } catch (cause) {
-    throw new ClientError("invalid_input", `Could not read ${source}.`, { cause });
-  }
-  if (!sheet) throw new ClientError("invalid_input", `Could not read ${source}.`);
+  const sheet = await readInput(source);
 
   const width = Math.floor(sheet.width / columns);
   const height = Math.floor(sheet.height / rows);
@@ -537,13 +574,8 @@ async function slice(options: Options) {
       }, { x, y, width, height });
     }
     if (pixelArt) hardenAlpha(cell);
-    let image = new Bun.Image(encodePng(cell));
-    if (size?.width) {
-      image = image.resize(size.width, size.height, {
-        filter: pixelArt ? "nearest" : "lanczos3",
-      });
-    }
-    const bytes = await image.png().bytes();
+    if (size?.width) cell = await resize(cell, size.width, size.height, pixelArt);
+    const bytes = await new Bun.Image(encodePng(cell)).png().bytes();
     await Bun.write(path, bytes);
     files.push({
       path,
@@ -553,6 +585,488 @@ async function slice(options: Options) {
     });
   }
   printJson({ files, ...(warnings.length > 0 && { warnings }) });
+}
+
+interface Frames {
+  width: number;
+  height: number;
+  frames: Pixels[];
+  delays: number[];
+}
+
+// Joins the frames of an animation into one image and describes them in a JSON atlas
+// that Phaser and PixiJS load as it is.
+async function sheet(options: Options) {
+  const output = readOutput(options);
+  const { path, pixelArt, force } = output;
+  if (output.format !== "png" && output.format !== "webp") {
+    throw unsupported("sheet writes only PNG and WebP.");
+  }
+  const anchor = options["--anchor"] ?? "keep";
+  if (anchor !== "keep" && anchor !== "feet" && anchor !== "center") {
+    throw new ClientError("invalid_anchor", "--anchor must be keep, feet, or center.");
+  }
+  const { width, height, frames, delays } = await readFrames(options);
+  const size = parseSize(options["--size"]);
+  if (size && !(size.width && Math.abs(width / height / size.ratio - 1) <= MAX_STRETCH)) {
+    throw new ClientError(
+      "invalid_size",
+      `Each frame is ${width}x${height}. --size needs pixels in the same shape.`,
+    );
+  }
+  const cell = { width: size?.width ?? width, height: size?.height ?? height };
+  const columns =
+    readInteger(options, "--columns", 1, frames.length) ??
+    Math.min(frames.length, Math.max(1, Math.floor(MAX_TEXTURE / cell.width)));
+  const dataPath = join(dirname(path), `${basename(path, extname(path))}.json`);
+  await assertWritable({ path, force }, 1);
+  await assertWritable({ path: dataPath, force }, 1);
+
+  const warnings: string[] = [];
+  const boxes = frames.map((frame) => measureAlpha(frame).content_box);
+  const points = frames.map((frame, index) => {
+    const box = boxes[index];
+    if (!box) {
+      warnings.push(`Frame ${index + 1} is empty or has no transparent background.`);
+      return undefined;
+    }
+    return anchor === "center"
+      ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      : { x: centerOfMass(frame), y: box.y + box.height };
+  });
+  const known = points.filter((point) => point !== undefined);
+  const spread = (values: number[]) =>
+    values.length > 0 ? Math.round(Math.max(...values) - Math.min(...values)) : 0;
+  const drift = {
+    x: spread(known.map(({ x }) => x)),
+    y: spread(known.map(({ y }) => y)),
+  };
+  if (anchor === "keep" && drift.y > height * 0.02) {
+    warnings.push(
+      `The lowest point moves by ${drift.y} of ${height} px between frames. A run or a jump leaves the ground, so this can be right. If the feet should stay down, pass --anchor feet.`,
+    );
+  }
+
+  const target = known[0];
+  const rows = Math.ceil(frames.length / columns);
+  const atlas = blank(columns * cell.width, rows * cell.height);
+  for (const [index, frame] of frames.entries()) {
+    const [box, point] = [boxes[index], points[index]];
+    const move =
+      anchor !== "keep" && point && target
+        ? { x: Math.round(target.x - point.x), y: Math.round(target.y - point.y) }
+        : { x: 0, y: 0 };
+    if (box) {
+      const [x, y] = [box.x + move.x, box.y + move.y];
+      if (x <= 0 || y <= 0 || x + box.width >= width || y + box.height >= height) {
+        warnings.push(`Frame ${index + 1} touches the edge of its canvas and may be cut off.`);
+      }
+    }
+    let moved = crop(frame, { x: -move.x, y: -move.y, width, height });
+    if (pixelArt) hardenAlpha(moved);
+    if (size?.width) moved = await resize(moved, cell.width, cell.height, pixelArt);
+    paste(atlas, moved, (index % columns) * cell.width, Math.floor(index / columns) * cell.height);
+  }
+  if (Math.max(atlas.width, atlas.height) > MAX_TEXTURE) {
+    warnings.push(
+      `${path} is ${atlas.width}x${atlas.height}. Some devices cannot load more than ${MAX_TEXTURE} px; use a smaller --size.`,
+    );
+  }
+
+  const name = basename(path, extname(path));
+  const names = frames.map((_, index) => `${name}-${index}`);
+  const box = { x: 0, y: 0, w: cell.width, h: cell.height };
+  const data = {
+    frames: Object.fromEntries(
+      names.map((key, index) => [
+        key,
+        {
+          frame: {
+            ...box,
+            x: (index % columns) * cell.width,
+            y: Math.floor(index / columns) * cell.height,
+          },
+          rotated: false,
+          trimmed: false,
+          spriteSourceSize: box,
+          sourceSize: { w: cell.width, h: cell.height },
+          duration: delays[index],
+        },
+      ]),
+    ),
+    animations: { [name]: names },
+    meta: {
+      image: basename(path),
+      format: "RGBA8888",
+      size: { w: atlas.width, h: atlas.height },
+      scale: "1",
+    },
+  };
+  const bytes = await encode(new Bun.Image(encodePng(atlas)), output).bytes();
+  await Bun.write(path, bytes);
+  await Bun.write(dataPath, `${JSON.stringify(data, null, 2)}\n`);
+  printJson({
+    files: [
+      { path, width: atlas.width, height: atlas.height, bytes: bytes.length },
+      { path: dataPath },
+    ],
+    frames: frames.length,
+    frame_size: cell,
+    columns,
+    frame_ms: delays,
+    drift,
+    ...(warnings.length > 0 && { warnings }),
+  });
+}
+
+async function readFrames(options: Options): Promise<Frames> {
+  const { "--in": source, "--frame": paths = [] } = options;
+  if ((source === undefined) === (paths.length === 0)) {
+    throw new ClientError("missing_option", "Give either --in or several --frame.");
+  }
+  const frameMs = readInteger(options, "--frame-ms", 20, 60_000);
+  let frames: Pixels[];
+  let delays: number[] = [];
+  if (source === undefined) {
+    if (options["--grid"]) throw unsupported("--grid cuts the sheet given with --in.");
+    frames = await Promise.all(paths.map(readInput));
+  } else if (options["--grid"]) {
+    const { columns, rows } = parseGrid(options["--grid"]);
+    const drawn = await readInput(source);
+    const width = Math.floor(drawn.width / columns);
+    const height = Math.floor(drawn.height / rows);
+    frames = Array.from({ length: columns * rows }, (_, index) =>
+      crop(drawn, {
+        x: (index % columns) * width,
+        y: Math.floor(index / columns) * height,
+        width,
+        height,
+      }),
+    );
+  } else {
+    const animation = await readGif(source);
+    const { width, height } = animation;
+    frames = animation.frames.map(({ data }) => ({ width, height, data }));
+    // Browsers also replace a delay that is too short to show.
+    delays = animation.frames.map(({ delayMs }) => (delayMs < 20 ? 100 : delayMs));
+  }
+  if (frames.length < 2) {
+    throw new ClientError("invalid_input", "An animation needs at least two frames.");
+  }
+  const [{ width, height }] = frames;
+  if (frames.some((frame) => frame.width !== width || frame.height !== height)) {
+    throw new ClientError("invalid_input", "All frames must have the same size.");
+  }
+  return { width, height, frames, delays: frames.map((_, i) => frameMs ?? delays[i] ?? 100) };
+}
+
+async function readGif(source: string) {
+  try {
+    const bytes = await Bun.file(source).bytes();
+    if (detectFormat(bytes) !== "gif") {
+      throw new Error("It is not a GIF. For a drawn sheet, add --grid.");
+    }
+    return decodeGif(bytes);
+  } catch (cause) {
+    throw new ClientError(
+      "invalid_input",
+      `Could not read ${source}: ${messageOf(cause)}`,
+      { cause },
+    );
+  }
+}
+
+// Checks how well opposite edges meet, and can blend them into each other.
+async function tile(options: Options) {
+  const axis = options["--axis"] ?? "both";
+  if (axis !== "both" && axis !== "x" && axis !== "y") {
+    throw new ClientError("invalid_axis", "--axis must be both, x, or y.");
+  }
+  const blend = readInteger(options, "--blend", 1, 45);
+  const { "--out": outPath, "--preview": previewPath } = options;
+  if ((blend === undefined) !== (outPath === undefined)) {
+    throw new ClientError("missing_option", "--blend and --out belong together.");
+  }
+  if (outPath === undefined && previewPath === undefined) {
+    throw new ClientError("missing_option", "--preview or --blend with --out is required.");
+  }
+  const outputs = [outPath, previewPath].map((path) => {
+    if (path === undefined) return undefined;
+    const output = readOutput({ ...options, "--out": path });
+    if (isVectorOrGif(output)) throw unsupported("tile writes only PNG, JPEG, and WebP.");
+    return output;
+  });
+  const [out, preview] = outputs;
+  let pixels = await readInput(required(options, "--in"));
+  for (const output of outputs) if (output) await assertWritable(output, 1);
+
+  const files: { path: string; width: number; height: number; bytes: number }[] = [];
+  const save = async (image: Pixels, output: Output) => {
+    const bytes = await encode(new Bun.Image(encodePng(image)), output).bytes();
+    await Bun.write(output.path, bytes);
+    const { width, height } = image;
+    files.push({ path: output.path, width, height, bytes: bytes.length });
+  };
+  const [alongX, alongY] = [axis !== "y", axis !== "x"];
+  if (out && blend) {
+    if (alongX) pixels = blendEdges(pixels, blend / 100);
+    if (alongY) pixels = transpose(blendEdges(transpose(pixels), blend / 100));
+    await save(pixels, out);
+  }
+  const seam = {
+    ...(alongX && { x: measureSeam(pixels) }),
+    ...(alongY && { y: measureSeam(transpose(pixels)) }),
+  };
+  if (preview) {
+    const { width, height } = pixels;
+    const [columns, rows] = [alongX ? 3 : 1, alongY ? 3 : 1];
+    const repeated = blank(width * columns, height * rows);
+    for (let index = 0; index < columns * rows; index += 1) {
+      paste(repeated, pixels, (index % columns) * width, Math.floor(index / columns) * height);
+    }
+    const scale = Math.min(1, MAX_PREVIEW / Math.max(repeated.width, repeated.height));
+    const [w, h] = [repeated.width, repeated.height].map((side) =>
+      Math.max(1, Math.round(side * scale)),
+    );
+    await save(scale < 1 ? await resize(repeated, w, h, false) : repeated, preview);
+  }
+  const visible = Object.entries(seam).filter(([, value]) => value > MAX_SEAM);
+  const warnings = visible.map(
+    ([name, value]) =>
+      `The edges do not meet along ${name}: the step is ${value} times as strong as inside the picture.${blend ? "" : " Try --blend 12."}`,
+  );
+  printJson({ files, seam, ...(warnings.length > 0 && { warnings }) });
+}
+
+// Exports the icon files that Xcode, Android Studio, and browsers expect.
+async function icons(options: Options) {
+  const directory = required(options, "--out");
+  const platforms = (options["--platforms"] ?? "ios,android,web")
+    .split(",")
+    .map((name) => name.trim());
+  if (platforms.some((name) => !PLATFORMS.includes(name))) {
+    throw new ClientError(
+      "invalid_platforms",
+      `--platforms takes a list of: ${PLATFORMS.join(", ")}.`,
+    );
+  }
+  const { "--in": source, "--foreground": foregroundPath } = options;
+  const { "--background": backgroundValue, "--monochrome": monochromePath } = options;
+  if (source === undefined && !(foregroundPath && backgroundValue)) {
+    throw new ClientError(
+      "missing_option",
+      "Give --in, or --foreground together with --background.",
+    );
+  }
+  if (foregroundPath && !backgroundValue) {
+    throw new ClientError("missing_option", "--foreground needs --background.");
+  }
+  const color = backgroundValue && parseColor(backgroundValue);
+  const background = !backgroundValue
+    ? undefined
+    : color
+      ? fill(1024, color)
+      : await readSquare(backgroundValue);
+  if (background && !isOpaque(background)) {
+    throw new ClientError("invalid_input", "The background must not be transparent.");
+  }
+  const foreground = foregroundPath ? await readSymbol(foregroundPath) : undefined;
+  const monochrome = monochromePath
+    ? whiten(await readSymbol(monochromePath))
+    : undefined;
+  const warnings: string[] = [];
+  const onBackground = async (symbol: Pixels, back: Pixels, side: number, reach: number) => {
+    const base = await resize(back, side, side, false);
+    paste(base, await place(symbol, side, reach), 0, 0);
+    return base;
+  };
+
+  let icon: Pixels;
+  if (source !== undefined) {
+    icon = await readSquare(source);
+    if (icon.width < 1024) {
+      warnings.push(`${source} is only ${icon.width} px wide, so the 1024 px icon is blurred.`);
+    }
+    icon = await resize(icon, 1024, 1024, false);
+    if (!isOpaque(icon)) {
+      if (!background) {
+        throw new ClientError(
+          "invalid_input",
+          `${source} has transparent pixels, which app stores reject. Pass --background, or use the picture as --foreground.`,
+        );
+      }
+      const base = await resize(background, 1024, 1024, false);
+      paste(base, icon, 0, 0);
+      icon = base;
+    }
+  } else {
+    icon = await onBackground(foreground!, background!, 1024, ICON_REACH);
+  }
+
+  const files = new Map<string, Uint8Array | string>();
+  const scaled = (side: number) => resize(icon, side, side, false);
+  const previews: Pixels[] = [roundCorners(await scaled(256), 256 * ICON_CORNER)];
+  if (platforms.includes("ios")) {
+    const folder = "ios/AppIcon.appiconset";
+    const images: JsonObject[] = [];
+    const add = (name: string, bytes: Uint8Array, appearance?: string) => {
+      files.set(`${folder}/${name}`, bytes);
+      images.push({
+        ...(appearance && {
+          appearances: [{ appearance: "luminosity", value: appearance }],
+        }),
+        filename: name,
+        idiom: "universal",
+        platform: "ios",
+        size: "1024x1024",
+      });
+    };
+    // The App Store rejects icons with an alpha channel, even an opaque one.
+    add("icon.png", encodePng(icon, 3));
+    const night = fill(256, [28, 28, 30]);
+    if (foreground) {
+      add("icon-dark.png", encodePng(await place(foreground, 1024, ICON_REACH)), "dark");
+      const dark = await onBackground(foreground, night, 256, ICON_REACH);
+      previews.push(roundCorners(dark, 256 * ICON_CORNER));
+    }
+    if (monochrome) {
+      const black = fill(1024, [0, 0, 0]);
+      const tinted = await onBackground(monochrome, black, 1024, ICON_REACH);
+      add("icon-tinted.png", encodePng(tinted, 3), "tinted");
+      previews.push(roundCorners(await resize(tinted, 256, 256, false), 256 * ICON_CORNER));
+    }
+    const contents = { images, info: { author: "xcode", version: 1 } };
+    files.set(`${folder}/Contents.json`, `${JSON.stringify(contents, null, 2)}\n`);
+  }
+  if (platforms.includes("android")) {
+    const adaptive = foreground && background;
+    if (!adaptive) {
+      warnings.push(
+        "No Android adaptive icon: it needs --foreground and --background. Without one, launchers shrink the icon onto a plain shape.",
+      );
+    }
+    for (const [density, scale] of Object.entries(DENSITIES)) {
+      const add = (name: string, image: Pixels) =>
+        files.set(`android/res/mipmap-${density}/ic_launcher${name}.png`, encodePng(image));
+      const side = 48 * scale;
+      add("", roundCorners(await scaled(side), side * ICON_CORNER));
+      if (!adaptive) continue;
+      add("_foreground", await place(foreground, 108 * scale, ADAPTIVE_REACH));
+      if (!color) add("_background", await resize(background, 108 * scale, 108 * scale, false));
+      if (monochrome) {
+        add("_monochrome", await place(monochrome, 108 * scale, ADAPTIVE_REACH));
+      }
+    }
+    if (adaptive) {
+      const layers = [
+        `<background android:drawable="@${color ? "color" : "mipmap"}/ic_launcher_background" />`,
+        '<foreground android:drawable="@mipmap/ic_launcher_foreground" />',
+        ...(monochrome
+          ? ['<monochrome android:drawable="@mipmap/ic_launcher_monochrome" />']
+          : []),
+      ];
+      files.set(
+        "android/res/mipmap-anydpi-v26/ic_launcher.xml",
+        `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+${layers.map((layer) => `    ${layer}\n`).join("")}</adaptive-icon>
+`,
+      );
+      if (color) {
+        files.set(
+          "android/res/values/ic_launcher_background.xml",
+          `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#${Uint8Array.from(color).toHex().toUpperCase()}</color>
+</resources>
+`,
+        );
+      }
+      // Launchers show the inner 72 of 108 dp, here in the smallest shape: a circle.
+      const round = async (symbol: Pixels, back: Pixels) => {
+        const whole = await onBackground(symbol, back, 384, ADAPTIVE_REACH);
+        return roundCorners(crop(whole, { x: 64, y: 64, width: 256, height: 256 }), 128);
+      };
+      previews.push(await round(foreground, background));
+      if (monochrome) previews.push(await round(monochrome, fill(256, [74, 98, 138])));
+    }
+    files.set("android/play-store-icon.png", encodePng(await scaled(512)));
+  }
+  if (platforms.includes("web")) {
+    files.set("web/apple-touch-icon.png", encodePng(await scaled(180), 3));
+    files.set("web/icon-192.png", encodePng(await scaled(192), 3));
+    files.set("web/icon-512.png", encodePng(await scaled(512), 3));
+    const sizes = [16, 32, 48];
+    const images = await Promise.all(sizes.map(scaled));
+    files.set("web/favicon.ico", encodeIco(images));
+  }
+  if (platforms.includes("expo")) {
+    // Expo makes all the other sizes itself.
+    files.set("expo/icon.png", encodePng(icon, 3));
+    files.set("expo/favicon.png", encodePng(await scaled(48)));
+    if (foreground) {
+      const add = async (name: string, symbol: Pixels, reach: number) =>
+        files.set(`expo/${name}.png`, encodePng(await place(symbol, 1024, reach)));
+      await add("icon-dark", foreground, ICON_REACH);
+      await add("adaptive-foreground", foreground, ADAPTIVE_REACH);
+      await add("splash-icon", foreground, SPLASH_REACH);
+      if (monochrome) await add("adaptive-monochrome", monochrome, ADAPTIVE_REACH);
+      if (background && !color) {
+        const back = await resize(background, 1024, 1024, false);
+        files.set("expo/adaptive-background.png", encodePng(back, 3));
+      }
+    }
+    if (monochrome) {
+      const black = fill(1024, [0, 0, 0]);
+      const tinted = await onBackground(monochrome, black, 1024, ICON_REACH);
+      files.set("expo/icon-tinted.png", encodePng(tinted, 3));
+    }
+  }
+  for (const side of [64, 32, 16]) {
+    previews.push(roundCorners(await scaled(side), side * ICON_CORNER));
+  }
+  files.set("preview.png", encodePng(arrange(previews)));
+
+  const force = options["--force"] ?? false;
+  for (const name of files.keys()) {
+    await assertWritable({ path: join(directory, name), force }, 1);
+  }
+  for (const [name, content] of files) await Bun.write(join(directory, name), content);
+  printJson({
+    directory,
+    files: [...files.keys()],
+    ...(warnings.length > 0 && { warnings }),
+  });
+}
+
+async function readSquare(source: string) {
+  const image = await readInput(source);
+  if (Math.abs(image.width / image.height - 1) > MAX_STRETCH) {
+    throw new ClientError(
+      "invalid_input",
+      `${source} is ${image.width}x${image.height}, but an icon must be square.`,
+    );
+  }
+  return image;
+}
+
+// Reads a symbol on a transparent background and cuts off the empty margin.
+async function readSymbol(source: string) {
+  const image = await readInput(source);
+  clearHaze(image);
+  const { content_box: box } = measureAlpha(image);
+  if (!box) {
+    throw new ClientError(
+      "invalid_input",
+      `${source} needs a symbol on a transparent background.`,
+    );
+  }
+  return crop(image, box);
+}
+
+function parseColor(value: string) {
+  const [, hex] = /^#([0-9a-f]{6})$/i.exec(value) ?? [];
+  return hex ? [...Uint8Array.fromHex(hex)] : undefined;
 }
 
 async function models(options: Options) {
@@ -690,6 +1204,12 @@ function parseSize(value: string | undefined): Size | null {
     throw invalidSize();
   }
   return size;
+}
+
+function parseGrid(value: string) {
+  const grid = /^([1-9]\d?)x([1-9]\d?)$/i.exec(value);
+  if (!grid) throw new ClientError("invalid_grid", "--grid must look like 3x2.");
+  return { columns: Number(grid[1]), rows: Number(grid[2]) };
 }
 
 function invalidSize() {
@@ -1365,9 +1885,12 @@ async function saveImage(
   if (size?.width && (size.width !== width || size.height !== height)) {
     if (Math.abs(width / height / size.ratio - 1) <= MAX_STRETCH) {
       ({ width, height } = size);
-      image = image.resize(width, height, {
-        filter: pixelArt ? "nearest" : "lanczos3",
-      });
+      const original =
+        pixelArt || actual === "jpeg" ? undefined : await readPixels(image);
+      image =
+        original && !isOpaque(original)
+          ? new Bun.Image(encodePng(await resize(original, width, height, false)))
+          : image.resize(width, height, { filter: pixelArt ? "nearest" : "lanczos3" });
       changed = true;
     } else {
       warnings.push(
@@ -1416,6 +1939,17 @@ function detectFormat(bytes: Uint8Array): Format | undefined {
   return undefined;
 }
 
+async function readInput(source: string): Promise<Pixels> {
+  let pixels: Pixels | undefined;
+  try {
+    pixels = await readPixels(new Bun.Image(await Bun.file(source).bytes()));
+  } catch (cause) {
+    throw new ClientError("invalid_input", `Could not read ${source}.`, { cause });
+  }
+  if (!pixels) throw new ClientError("invalid_input", `Could not read ${source}.`);
+  return pixels;
+}
+
 // Bun.Image does not expose pixels, so read them from its PNG output.
 // Returns undefined for a pixel layout that Bun does not normally write.
 async function readPixels(image: Bun.Image): Promise<Pixels | undefined> {
@@ -1453,17 +1987,18 @@ async function readPixels(image: Bun.Image): Promise<Pixels | undefined> {
   return { width, height, data };
 }
 
-function encodePng({ width, height, data }: Pixels) {
-  const stride = width * 4;
+// With three channels the file has no alpha channel at all.
+function encodePng({ width, height, data }: Pixels, channels: 3 | 4 = 4) {
+  const stride = width * channels;
   const rows = new Uint8Array((stride + 1) * height); // Filter 0 on every row.
   for (let y = 0; y < height; y += 1) {
-    const row = data.subarray(y * stride, (y + 1) * stride);
-    rows.set(row, y * (stride + 1) + 1);
+    const row = data.subarray(y * width * 4, (y + 1) * width * 4);
+    rows.set(channels === 4 ? row : row.filter((_, i) => i % 4 < 3), y * (stride + 1) + 1);
   }
   const header = new DataView(new ArrayBuffer(13));
   header.setUint32(0, width);
   header.setUint32(4, height);
-  header.setUint16(8, 0x0806); // 8 bits per channel, RGBA.
+  header.setUint16(8, channels === 4 ? 0x0806 : 0x0802); // 8 bits per channel.
   const checksum = new DataView(new ArrayBuffer(4));
   checksum.setUint32(0, Bun.hash.adler32(rows));
   const zlib = [Uint8Array.of(0x78, 0x01), Bun.deflateSync(rows), checksum];
@@ -1509,6 +2044,276 @@ function crop(
     );
   }
   return { width, height, data };
+}
+
+function blank(width: number, height: number): Pixels {
+  return { width, height, data: new Uint8Array(width * height * 4) };
+}
+
+function fill(side: number, color: number[]): Pixels {
+  const image = blank(side, side);
+  for (let i = 0; i < image.data.length; i += 4) image.data.set([...color, 255], i);
+  return image;
+}
+
+// Draws one image over another, which must be large enough.
+function paste(target: Pixels, { width, height, data }: Pixels, left: number, top: number) {
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const from = (y * width + x) * 4;
+      const to = ((top + y) * target.width + left + x) * 4;
+      mix(target.data, to, target.data, to, 1 - data[from + 3] / 255, data, from, 1);
+    }
+  }
+}
+
+// Adds two weighted pixels. Colors count by their alpha, so the hidden color of clear
+// pixels never shows.
+function mix(
+  target: Uint8Array,
+  to: number,
+  first: Uint8Array,
+  a: number,
+  firstWeight: number,
+  second: Uint8Array,
+  b: number,
+  secondWeight: number,
+) {
+  const [alphaA, alphaB] = [first[a + 3] * firstWeight, second[b + 3] * secondWeight];
+  const alpha = alphaA + alphaB;
+  for (let channel = 0; channel < 3; channel += 1) {
+    const sum = first[a + channel] * alphaA + second[b + channel] * alphaB;
+    target[to + channel] = alpha > 0 ? Math.round(sum / alpha) : 0;
+  }
+  target[to + 3] = Math.round(alpha);
+}
+
+// Bun.Image scales the colors of clear pixels too, which leaves dark edges around
+// sprites. Weighting colors by alpha before scaling avoids that.
+async function resize(
+  image: Pixels,
+  width: number,
+  height: number,
+  pixelArt: boolean,
+): Promise<Pixels> {
+  if (image.width === width && image.height === height) {
+    return { width, height, data: image.data.slice() };
+  }
+  const weighted = blank(image.width, image.height);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const alpha = image.data[i + 3];
+    for (let c = 0; c < 3; c += 1) {
+      weighted.data[i + c] = Math.round((image.data[i + c] * alpha) / 255);
+    }
+    weighted.data[i + 3] = alpha;
+  }
+  const filter = pixelArt ? "nearest" : "lanczos3";
+  const scaled = new Bun.Image(encodePng(weighted)).resize(width, height, { filter });
+  const result = await readPixels(scaled);
+  if (!result) throw new Error("Could not read the resized image.");
+  const { data } = result;
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3];
+    for (let c = 0; c < 3; c += 1) {
+      data[i + c] = alpha > 0 ? Math.min(255, Math.round((data[i + c] * 255) / alpha)) : 0;
+    }
+  }
+  return result;
+}
+
+// Centers a symbol so that its farthest visible pixel is `reach` from the middle.
+async function place(symbol: Pixels, side: number, reach: number) {
+  const { width, height, data } = symbol;
+  let radius = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3] < HAZE_ALPHA) continue;
+      const distance = Math.hypot(
+        Math.abs(x + 0.5 - width / 2) + 0.5,
+        Math.abs(y + 0.5 - height / 2) + 0.5,
+      );
+      if (distance > radius) radius = distance;
+    }
+  }
+  const scale = (reach * side) / radius;
+  const [w, h] = [width, height].map((length) => Math.max(1, Math.round(length * scale)));
+  const canvas = blank(side, side);
+  const left = Math.round((side - w) / 2);
+  const top = Math.round((side - h) / 2);
+  paste(canvas, await resize(symbol, w, h, false), left, top);
+  return canvas;
+}
+
+function isOpaque({ data }: Pixels) {
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 250) return false;
+  return true;
+}
+
+// Android and iOS color this layer themselves and use only its shape.
+function whiten({ width, height, data }: Pixels): Pixels {
+  return { width, height, data: data.map((value, i) => (i % 4 < 3 ? 255 : value)) };
+}
+
+function roundCorners({ width, height, data }: Pixels, radius: number): Pixels {
+  const rounded = data.slice();
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const outside = Math.hypot(
+        Math.max(0, Math.abs(x + 0.5 - width / 2) - width / 2 + radius),
+        Math.max(0, Math.abs(y + 0.5 - height / 2) - height / 2 + radius),
+      );
+      const coverage = Math.min(1, Math.max(0, radius - outside + 0.5));
+      rounded[(y * width + x) * 4 + 3] *= coverage;
+    }
+  }
+  return { width, height, data: rounded };
+}
+
+// Puts images side by side on gray for a quick look.
+function arrange(images: Pixels[]) {
+  const gap = 32;
+  const width = images.reduce((sum, image) => sum + image.width + gap, gap);
+  const height = Math.max(...images.map((image) => image.height)) + 2 * gap;
+  const board = blank(width, height);
+  board.data.fill(205);
+  for (let i = 3; i < board.data.length; i += 4) board.data[i] = 255;
+  let left = gap;
+  for (const image of images) {
+    paste(board, image, left, Math.floor((height - image.height) / 2));
+    left += image.width + gap;
+  }
+  return board;
+}
+
+function encodeIco(images: Pixels[]) {
+  const pngs = images.map((image) => encodePng(image));
+  const header = new DataView(new ArrayBuffer(6 + 16 * images.length));
+  header.setUint16(2, 1, true);
+  header.setUint16(4, images.length, true);
+  let offset = header.byteLength;
+  for (const [index, { width, height }] of images.entries()) {
+    const entry = 6 + 16 * index;
+    header.setUint8(entry, width);
+    header.setUint8(entry + 1, height);
+    header.setUint16(entry + 4, 1, true);
+    header.setUint16(entry + 6, 32, true);
+    header.setUint32(entry + 8, pngs[index].length, true);
+    header.setUint32(entry + 12, offset, true);
+    offset += pngs[index].length;
+  }
+  return Bun.concatArrayBuffers([header, ...pngs], Infinity, true);
+}
+
+function transpose({ width, height, data }: Pixels): Pixels {
+  const turned = blank(height, width);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const from = (y * width + x) * 4;
+      turned.data.set(data.subarray(from, from + 4), (x * height + y) * 4);
+    }
+  }
+  return turned;
+}
+
+// Lets the right edge continue into the left one. The result is narrower by the part where
+// both overlap. The change happens along the line where the two sides differ least, so
+// objects stay whole. If they differ everywhere, it is spread over the whole overlap.
+function blendEdges(image: Pixels, share: number): Pixels {
+  const { height, data } = image;
+  const overlap = Math.max(1, Math.round(image.width * share));
+  const width = image.width - overlap;
+  const result = crop(image, { x: 0, y: 0, width, height });
+  const { cuts, step } = findCut(image, overlap);
+  const soft = step > MAX_SEAM * usualStep(image);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < overlap; x += 1) {
+      const weight = soft
+        ? (x + 1) / (overlap + 1)
+        : Math.min(1, Math.max(0, (x - cuts[y] + 2) / 4));
+      const row = y * image.width;
+      const [right, left] = [(row + width + x) * 4, (row + x) * 4];
+      const to = (y * width + x) * 4;
+      mix(result.data, to, data, right, 1 - weight, data, left, weight);
+    }
+  }
+  return result;
+}
+
+// Finds the top-to-bottom line through the overlap with the smallest total difference
+// between both sides. `step` is the average difference along it.
+function findCut({ width, height, data }: Pixels, overlap: number) {
+  const totals = new Float32Array(overlap * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < overlap; x += 1) {
+      const row = y * width;
+      let before = y > 0 ? Infinity : 0;
+      for (let from = Math.max(0, x - 1); y > 0 && from <= x + 1 && from < overlap; from += 1) {
+        before = Math.min(before, totals[(y - 1) * overlap + from]);
+      }
+      // The line keeps away from the sides, where the change would be cut short.
+      const margin = Math.min(2, (overlap - 1) >> 1);
+      const outside = x < margin || x >= overlap - margin ? 1e6 : 0;
+      totals[y * overlap + x] =
+        before + outside + difference(data, (row + width - overlap + x) * 4, (row + x) * 4);
+    }
+  }
+  const cuts = new Array<number>(height);
+  let best = 0;
+  for (let y = height - 1; y >= 0; y -= 1) {
+    const [first, last] = y === height - 1 ? [0, overlap - 1] : [best - 1, best + 1];
+    best = Math.max(0, first);
+    for (let x = best; x <= Math.min(last, overlap - 1); x += 1) {
+      if (totals[y * overlap + x] < totals[y * overlap + best]) best = x;
+    }
+    cuts[y] = best;
+  }
+  const total = totals[(height - 1) * overlap + cuts[height - 1]];
+  return { cuts, step: total / height };
+}
+
+// Compares the step between the last and the first column with the average step
+// between neighboring columns. About 1 is seamless.
+function measureSeam(image: Pixels) {
+  const { width } = image;
+  return Math.round((columnStep(image, width - 1, 0) / usualStep(image)) * 10) / 10;
+}
+
+function usualStep(image: Pixels) {
+  let total = 0;
+  for (let x = 1; x < image.width; x += 1) total += columnStep(image, x - 1, x);
+  // Steps below one level are invisible, so they do not count as texture.
+  return Math.max(1, total / Math.max(1, image.width - 1));
+}
+
+function columnStep({ width, height, data }: Pixels, a: number, b: number) {
+  let sum = 0;
+  for (let y = 0; y < height; y += 1) {
+    sum += difference(data, (y * width + a) * 4, (y * width + b) * 4);
+  }
+  return sum / height;
+}
+
+// The average difference between two pixels over all channels. Clear pixels are equal,
+// whatever their hidden color.
+function difference(data: Uint8Array, p: number, q: number) {
+  const [alphaP, alphaQ] = [data[p + 3], data[q + 3]];
+  let sum = Math.abs(alphaP - alphaQ);
+  for (let c = 0; c < 3; c += 1) {
+    sum += Math.abs(data[p + c] * alphaP - data[q + c] * alphaQ) / 255;
+  }
+  return sum / 4;
+}
+
+// The horizontal middle of the visible pixels. A tail or an arm moves it less than the
+// middle of the content box.
+function centerOfMass({ width, data }: Pixels) {
+  let [sum, weight] = [0, 0];
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < HAZE_ALPHA) continue;
+    sum += (((i - 3) / 4) % width) * data[i];
+    weight += data[i];
+  }
+  return sum / weight;
 }
 
 // Models leave a few almost invisible pixels around pixel art.

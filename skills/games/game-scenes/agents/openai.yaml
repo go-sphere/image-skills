@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Scenes"
+  short_description: "Backgrounds, parallax layers, and tiles for 2D games"
+  default_prompt: "Use $game-scenes with $generate-image to give this game a background with parallax layers that scroll without a seam."

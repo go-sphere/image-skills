@@ -1,0 +1,4 @@
+interface:
+  display_name: "Web Assets"
+  short_description: "Hero photos, illustrations, social cards, and logos"
+  default_prompt: "Use $web-assets with $generate-image to add the images this website is missing."

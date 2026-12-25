@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game UI"
+  short_description: "Item icons, panels, and buttons for games"
+  default_prompt: "Use $game-ui with $generate-image to create matching item icons and a stretchable panel for this game."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Sprites"
+  short_description: "Characters, pixel art, animations, and effects for games"
+  default_prompt: "Use $game-sprites with $generate-image to replace the placeholder characters in this game with matching sprites and animations."
