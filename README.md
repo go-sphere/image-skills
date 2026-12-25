@@ -55,13 +55,13 @@ Settings live in `~/.config/generate-image/config.json`. With an OpenAI key, thi
 }
 ```
 
-### Example: APIMart
+### Example: a gateway
 
-[APIMart](https://apimart.ai) offers GPT Image, Nano Banana, and Seedream with one key, which you can create on its [key page](https://apimart.ai/keys).
+Some gateways offer GPT Image, Nano Banana, and Seedream with one key. Use the address and the model IDs from your gateway's documentation:
 
 ```json
 {
-  "base_url": "https://api.apimart.ai/v1",
+  "base_url": "https://gateway.example.com/v1",
   "api_key": "YOUR_API_KEY",
   "input_endpoint": "generations",
   "models": {
@@ -73,7 +73,7 @@ Settings live in `~/.config/generate-image/config.json`. With an OpenAI key, thi
 }
 ```
 
-APIMart answers with a task ID instead of an image. The client notices this and waits for the task.
+Set `input_endpoint` to `generations` only if the gateway takes reference images as `image_urls`. If it answers with a task ID instead of an image, the client notices this and waits for the task.
 
 ### Fields
 
@@ -91,7 +91,7 @@ Keep the file private:
 chmod 600 ~/.config/generate-image/config.json
 ```
 
-To set up another gateway, see [Provider Setup](skills/generate-image/references/providers.md).
+For details, see [Provider Setup](skills/generate-image/references/providers.md).
 
 ## Use
 
@@ -166,4 +166,4 @@ Every skill is a folder below `skills/`. The folders `games`, `apps`, and `web` 
 
 ## License
 
-[MIT](LICENSE). This project started from [apimart-ai/apimart-skills](https://github.com/apimart-ai/apimart-skills) and keeps its copyright notice.
+[MIT](LICENSE).

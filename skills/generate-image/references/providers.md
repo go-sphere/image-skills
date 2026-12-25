@@ -40,14 +40,13 @@ The client reads nothing from environment variables and never prints the key.
 - GIF and SVG need access on the OpenAI project. If the project cannot choose the SVG
   text model, add `--extra '{"svg":null}'`.
 
-## APIMart
+## A Gateway
 
-One key for GPT Image, Nano Banana, and Seedream. Create it at
-https://apimart.ai/keys.
+Some gateways offer GPT Image, Nano Banana, and Seedream with one key.
 
 ```json
 {
-  "base_url": "https://api.apimart.ai/v1",
+  "base_url": "https://gateway.example.com/v1",
   "api_key": "YOUR_API_KEY",
   "input_endpoint": "generations",
   "models": {
@@ -59,27 +58,15 @@ https://apimart.ai/keys.
 }
 ```
 
-- Every request returns a task ID. The client waits for the task by itself. Results
-  can be collected again with `resume` for three days, free of charge.
-- `cost_usd` in the result is the actual charge. Failed tasks are refunded.
-- Parameters per model:
-  `https://docs.apimart.ai/en/api-reference/images/<page>/generation.md`, where the
-  page is `gpt-image-2.6`, `gemini-nano-banana-3`, `seedream-5-5`, or another model ID.
-  Go by these pages rather than by the capabilities in the model list.
-- Fixed-price variants suit large batches where quality matters less.
-  `gpt-image-2.6-ext` costs about $0.0085 at 1k and ignores transparency; pick the
-  version with `--extra '{"version":"sunburst"}'`. `nano-banana-3-ext` costs about
-  $0.012; set the shape with `--extra '{"aspect_ratio":"16:9"}'` instead of `--size`.
-
-## Another Gateway
-
 1. Put its address, including `/v1`, into `base_url`, and run `models`.
-2. Give the IDs it uses for GPT Image, Nano Banana, or Seedream the names `gpt`,
-   `sunburst`, `banana`, and `seedream`. The client recognizes these families by ID,
-   also with a prefix such as `openai/`. Other models get a plain request, and special
-   parameters go into `--extra`.
+2. Replace the model IDs with the ones the gateway uses, and leave out models it does
+   not have. The client recognizes these families by ID, also with a prefix such as
+   `openai/`. Other models get a plain request, and special parameters go into
+   `--extra`. The gateway's documentation lists them for each model.
 3. Try one `--ref` edit and look at the result. If it fails, or ignores the reference,
    switch `input_endpoint` to the other value.
 
-The image may come back as `b64_json`, as a URL, or as a task ID. A task is polled at
-`GET {base_url}/tasks/{id}` until its status is `completed`, `succeeded`, or `failed`.
+The image may come back as `b64_json`, as a URL, or as a task ID. The client polls a
+task by itself at `GET {base_url}/tasks/{id}` until its status is `completed`,
+`succeeded`, or `failed`. `resume` collects a finished task again for as long as the
+gateway keeps it. `cost_usd` in the result is the charge the gateway reports.
