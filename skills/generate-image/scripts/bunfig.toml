@@ -1,0 +1,4 @@
+# Pass this file with --config so that Bun ignores the bunfig.toml of the current
+# directory (whose `preload` could run code) and does not load its .env files
+# (which could redirect the API key to another server).
+env = false

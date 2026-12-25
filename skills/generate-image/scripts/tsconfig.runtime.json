@@ -1,0 +1,3 @@
+// Pass this file with --tsconfig-override so that Bun ignores the tsconfig.json of the
+// current directory, whose "paths" could replace this script with other code.
+{}

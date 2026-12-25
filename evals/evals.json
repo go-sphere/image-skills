@@ -1,0 +1,66 @@
+{
+  "skill_name": "generate-image",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "我在写一个网页平台跳跃小游戏（就在当前目录，index.html + game.js），现在全是色块，看着太难受了。帮我把主角小狐狸、金币、背景都换成真正的美术素材，风格你定，统一就行，然后接到代码里能直接跑。",
+      "expected_output": "Fox, coin and background images in one style, transparent where needed, loaded by game.js",
+      "files": [
+        "evals/files/platformer"
+      ],
+      "assertions": [
+        "At least 3 generated images are loaded by game.js",
+        "Character and coin art have real transparency",
+        "There is a wide opaque background image",
+        "Coloured player and coin rectangles are gone",
+        "game.js parses",
+        "Game images total under 3 MB"
+      ]
+    },
+    {
+      "id": 1,
+      "prompt": "This landing page for a coffee roaster (index.html in the current folder) is missing all its images. Can you fill in the hero, the little logo mark in the header, and the og:image? Headline text needs to stay readable over the hero.",
+      "expected_output": "Hero photo with negative space, SVG or transparent logo mark, exactly 1200x630 OG image, all wired in",
+      "files": [
+        "evals/files/landing"
+      ],
+      "assertions": [
+        "Every image referenced by the page exists",
+        "Hero image is wide and at least 1200 px",
+        "Hero image is under 600 KB",
+        "og:image is exactly 1200x630",
+        "Header logo is vector or transparent",
+        "Headline is still real HTML text"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "potion_red.png in this folder is an inventory icon from my game. I need three more that look like they belong to the same set: a blue mana one, a green poison one and a purple one with a star-shaped bottle. same size, transparent bg, png, name them potion_blue / potion_green / potion_purple",
+      "expected_output": "Three 64x64 transparent PNGs matching the reference style",
+      "files": [
+        "evals/files/potions"
+      ],
+      "assertions": [
+        "All three files exist with the requested names",
+        "All are exactly 64x64 like the original",
+        "All have transparent backgrounds",
+        "The original icon is untouched",
+        "No leftover working files in the folder"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I'm building the inventory page of my browser RPG (inventory.html in this folder). Please make the six item icons it lists, 96x96 png with transparent background in assets/icons/, all in the same style, and an illustration for the empty state as an SVG: a cute empty backpack. Put them into the page.",
+      "expected_output": "Six matching 96x96 transparent icons and a real vector SVG (no embedded bitmaps), all wired into the page",
+      "files": [
+        "evals/files/inventory"
+      ],
+      "assertions": [
+        "All six icons exist and are 96x96 with transparency",
+        "The illustration is an SVG with vector shapes and no embedded bitmap",
+        "Every image referenced by the page exists",
+        "No leftover working files in the folder"
+      ]
+    }
+  ]
+}

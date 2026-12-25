@@ -1,0 +1,4 @@
+interface:
+  display_name: "Generate Image"
+  short_description: "Create and edit image assets as local files"
+  default_prompt: "Use $generate-image to create the image assets this project is missing, choose a suitable model for each, and save them into the project."
