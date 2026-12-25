@@ -1,0 +1,50 @@
+{
+  "name": "image-skills",
+  "owner": {
+    "name": "go-sphere"
+  },
+  "metadata": {
+    "description": "Agent skills that make the art for games, apps, and websites. The recipe groups need the image group."
+  },
+  "plugins": [
+    {
+      "name": "image",
+      "source": "./",
+      "strict": false,
+      "description": "Required by every other group: generate, edit, cut, join, tile, and convert images.",
+      "skills": [
+        "./skills/generate-image"
+      ]
+    },
+    {
+      "name": "games",
+      "source": "./",
+      "strict": false,
+      "description": "Recipes for 2D game art: sprites and animations, scenes and textures, and interface art. Needs the image group.",
+      "skills": [
+        "./skills/games/game-sprites",
+        "./skills/games/game-scenes",
+        "./skills/games/game-ui"
+      ]
+    },
+    {
+      "name": "apps",
+      "source": "./",
+      "strict": false,
+      "description": "Recipes for mobile apps: app icons, splash screens, onboarding art, and store graphics. Needs the image group.",
+      "skills": [
+        "./skills/apps/app-icons",
+        "./skills/apps/app-screens"
+      ]
+    },
+    {
+      "name": "web",
+      "source": "./",
+      "strict": false,
+      "description": "Recipes for websites: hero photos, illustrations, textures, social cards, logos, and favicons. Needs the image group.",
+      "skills": [
+        "./skills/web/web-assets"
+      ]
+    }
+  ]
+}

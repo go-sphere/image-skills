@@ -21,6 +21,13 @@ test("the entry skill and the README list every recipe skill", async () => {
   }
 });
 
+// The installer groups skills by these plugins and lists a missing one without a group.
+test("every skill is in exactly one marketplace group", async () => {
+  const { plugins } = await Bun.file(join(ROOT, "../.claude-plugin/marketplace.json")).json();
+  const listed = plugins.flatMap((plugin: { skills: string[] }) => plugin.skills);
+  expect(listed.sort()).toEqual(folders.map((folder) => `./skills/${folder}`).sort());
+});
+
 describe.each(folders)("%s", (folder) => {
   test("has valid front matter", async () => {
     const text = await read(folder, "SKILL.md");
