@@ -166,4 +166,4 @@ Every skill is a folder below `skills/`. The folders `games`, `apps`, and `web` 
 
 ## License
 
-[MIT](LICENSE).
+**image-skills** is released under the MIT license. [See LICENSE](LICENSE) for details.
